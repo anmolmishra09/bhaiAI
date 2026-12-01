@@ -1,14 +1,15 @@
-import { GoogleGenAI } from "@google/genai";
+
+import Groq from "groq-sdk";
 import { NextResponse } from "next/server";
 
 
 export async function POST(request: Request) {
   try {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env.GROQ_API_KEY;
 
     if (!apiKey) {
       return NextResponse.json(
-        { error: "Gemini API key is missing." },
+        { error: "Groq API key is missing." },
         { status: 500 }
       );
     }
@@ -27,41 +28,63 @@ export async function POST(request: Request) {
       );
     }
 
-    const contents = messages.map((message) => {
+    const validMessages = messages.map((message) => {
       if (
         !["user", "assistant"].includes(message.role) ||
         typeof message.content !== "string" ||
+        !message.content.trim() ||
         message.content.length > 10000
       ) {
         throw new Error("Invalid message format.");
       }
 
       return {
-        role: message.role === "assistant" ? "model" : "user",
-        parts: [{ text: message.content }],
+        role: message.role as "user" | "assistant",
+        content: message.content.trim(),
       };
     });
 
-    const ai = new GoogleGenAI({ apiKey });
-
-    const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash-lite",
-      contents,
-      config: {
-        systemInstruction:
-          "You are MyAI, a helpful AI assistant. Reply clearly and helpfully. You can understand Hindi and English.",
-      },
+    const groq = new Groq({
+      apiKey,
     });
 
-    return NextResponse.json({
-      reply: response.text || "I could not generate a response.",
+    const completion = await groq.chat.completions.create({
+      model: "openai/gpt-oss-120b",
+
+      messages: [
+        {
+          role: "system",
+          content:
+            "You are MyAI, a helpful AI assistant. Reply clearly and helpfully. You understand Hindi and English. Always reply in the user's language.",
+        },
+        ...validMessages,
+      ],
+
+      temperature: 0.7,
+      max_completion_tokens: 2048,
     });
 
-  } catch (error) {
-    console.error("AI API error:", error);
+    const reply = completion.choices[0]?.message?.content;
+
+    if (!reply) {
+      return NextResponse.json(
+        { error: "Groq returned an empty response." },
+        { status: 502 }
+      );
+    }
+
+    return NextResponse.json({ reply });
+
+  } catch (error: unknown) {
+    console.error("Groq API Error:", error);
 
     return NextResponse.json(
-      { error: "AI response failed. Please try again." },
+      {
+        error:
+          error instanceof Error
+            ? error.message
+            : "Unknown Groq API error.",
+      },
       { status: 500 }
     );
   }
